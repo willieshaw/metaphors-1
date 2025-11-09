@@ -1,0 +1,12 @@
+# Lite OMR - Requirements
+# Python 3.7+
+
+# Core dependencies
+opencv-python>=4.5.0
+numpy>=1.19.0
+
+# OCR support (for future enhancements)
+pytesseract>=0.3.8
+
+# Optional: For image format support
+Pillow>=8.0.0
