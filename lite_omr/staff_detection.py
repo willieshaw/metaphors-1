@@ -27,17 +27,22 @@ def detect_staff_lines(binary_image, debug=False):
     inverted = cv2.bitwise_not(binary_image)
 
     # Use morphological operations to enhance horizontal lines
-    horizontal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (40, 1))
+    # Increased kernel width to focus on long horizontal lines (staff lines span entire width)
+    horizontal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (80, 1))
     detected_lines = cv2.morphologyEx(inverted, cv2.MORPH_OPEN, horizontal_kernel)
 
-    # Apply Hough Line Transform
+    # Apply Hough Line Transform with stricter parameters
+    # Staff lines are very long - require minimum length of 1/3 of image width
+    image_width = binary_image.shape[1]
+    min_line_length = max(image_width // 3, 200)
+
     lines = cv2.HoughLinesP(
         detected_lines,
         rho=1,
         theta=np.pi / 180,
-        threshold=100,
-        minLineLength=100,
-        maxLineGap=10
+        threshold=150,  # Increased threshold for more confident detections
+        minLineLength=min_line_length,
+        maxLineGap=20
     )
 
     if lines is None or len(lines) == 0:
@@ -48,14 +53,17 @@ def detect_staff_lines(binary_image, debug=False):
             'staff_height': 0
         }
 
-    # Extract horizontal lines (filter by angle)
+    # Extract horizontal lines (filter by angle and length)
     horizontal_lines = []
     for line in lines:
         x1, y1, x2, y2 = line[0]
         # Calculate angle
         angle = np.abs(np.arctan2(y2 - y1, x2 - x1) * 180 / np.pi)
-        # Keep nearly horizontal lines (within 5 degrees of horizontal)
-        if angle < 5 or angle > 175:
+        # Calculate line length
+        line_length = np.sqrt((x2 - x1)**2 + (y2 - y1)**2)
+
+        # Keep only very horizontal lines (within 2 degrees) that span significant width
+        if (angle < 2 or angle > 178) and line_length >= min_line_length:
             # Use average y-coordinate
             y_avg = (y1 + y2) // 2
             horizontal_lines.append(y_avg)
@@ -167,25 +175,33 @@ def group_staff_lines(staff_lines, staff_spacing):
         return []
 
     groups = []
-    current_group = [staff_lines[0]]
+    i = 0
 
-    for i in range(1, len(staff_lines)):
-        spacing = staff_lines[i] - staff_lines[i - 1]
+    while i < len(staff_lines):
+        # Try to build a 5-line staff starting from position i
+        current_group = [staff_lines[i]]
+        j = i + 1
 
-        # If spacing is close to expected staff spacing, add to current group
-        if abs(spacing - staff_spacing) < staff_spacing * 0.5:
-            current_group.append(staff_lines[i])
+        # Look ahead to find 4 more lines with consistent spacing
+        while j < len(staff_lines) and len(current_group) < 5:
+            spacing = staff_lines[j] - staff_lines[j - 1]
 
-            # If we have 5 lines, complete this staff group
-            if len(current_group) == 5:
-                groups.append(current_group[:])
-                current_group = []
+            # If spacing is close to expected staff spacing, add to current group
+            if abs(spacing - staff_spacing) < staff_spacing * 0.5:
+                current_group.append(staff_lines[j])
+                j += 1
+            else:
+                # Gap is too large, this line doesn't belong to current staff
+                break
+
+        # If we found a complete 5-line staff, save it
+        if len(current_group) == 5:
+            groups.append(current_group[:])
+            # Move to the line after this complete staff
+            i = j
         else:
-            # Gap is too large, start new group
-            if len(current_group) >= 3:  # Save partial staff if it has at least 3 lines
-                # TODO: Handle incomplete staves
-                pass
-            current_group = [staff_lines[i]]
+            # Couldn't form a complete staff, move to next line
+            i += 1
 
     return groups
 

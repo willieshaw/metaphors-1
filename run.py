@@ -23,6 +23,7 @@ from lite_omr.preprocess import preprocess_image
 from lite_omr.staff_detection import detect_staff_lines
 from lite_omr.texture import classify_texture
 from lite_omr.dynamics import detect_dynamics_simple, create_dynamics_summary
+from lite_omr.tempo import detect_tempo_simple
 
 
 def main():
@@ -112,12 +113,28 @@ def main():
             'complexity_score': 0
         }
 
-    # Step 4: Dynamics Detection
-    print("\n[4/4] Detecting dynamics symbols...")
+    # Step 4: Tempo Detection
+    print("\n[4/5] Detecting tempo marking...")
+    try:
+        tempo_marking = detect_tempo_simple(
+            preprocessed['deskewed'],
+            staff_info=staff_info
+        )
+        if tempo_marking:
+            print(f"  ✓ Detected tempo: {tempo_marking}")
+        else:
+            print("  ℹ No tempo marking detected")
+    except Exception as e:
+        print(f"  ✗ Error during tempo detection: {e}", file=sys.stderr)
+        tempo_marking = None
+
+    # Step 5: Dynamics Detection
+    print("\n[5/5] Detecting dynamics symbols...")
     try:
         detections = detect_dynamics_simple(
             preprocessed['deskewed'],
-            threshold=args.threshold
+            threshold=args.threshold,
+            staff_info=staff_info
         )
         dynamics_list = create_dynamics_summary(detections)
         print(f"  ✓ Detected {len(detections)} dynamics symbols")
@@ -125,8 +142,6 @@ def main():
             print(f"  ✓ Symbols found: {', '.join(dynamics_list)}")
         else:
             print("  ℹ No dynamics symbols detected")
-            print("    (Note: Template matching may require template generation)")
-            print("    (Run: python generate_templates.py)")
     except Exception as e:
         print(f"  ✗ Error during dynamics detection: {e}", file=sys.stderr)
         detections = []
@@ -147,7 +162,7 @@ def main():
             'complexity_score': float(texture_info['complexity_score'])
         },
         'dynamics': dynamics_list,
-        'tempo': None,  # Stub for future implementation
+        'tempo': tempo_marking,
         'metadata': {
             'version': '0.1.0',
             'detection_threshold': args.threshold

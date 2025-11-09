@@ -4,21 +4,28 @@ A minimal system for extracting features from sheet music images using OpenCV an
 
 ## Features
 
-Lite OMR extracts three main types of features from sheet music photographs:
+Lite OMR extracts four main types of features from sheet music photographs:
 
 1. **Staff Geometry**
    - Staff line positions and spacing
-   - Number of staves detected
+   - Number of staves detected (supports multiple staves per page)
    - Staff height measurements
+   - Improved filtering to distinguish staff lines from barlines and other elements
 
 2. **Texture/Density Classification**
    - Classifies music as sparse, medium, or dense
    - Calculates black pixel ratios
    - Estimates complexity scores
 
-3. **Dynamics Detection**
-   - Detects dynamics symbols: f, ff, fff, p, pp, ppp, mf, mp, sf, fp
-   - Uses multi-scale template matching with NMS
+3. **Tempo Marking Detection** (NEW)
+   - Detects tempo markings using OCR
+   - Recognizes common tempo terms: Allegro, Andante, Adagio, Presto, etc.
+   - Detects character markings: affettuoso, con brio, dolce, etc.
+
+4. **Dynamics Detection**
+   - Detects dynamics symbols: f, ff, fff, p, pp, ppp, mf, mp, sf, fp, (p), (f)
+   - Hybrid approach: template matching + OCR for robust detection
+   - Handles parenthesized dynamics like (p) and (f)
    - Returns ordered list of detected symbols
 
 ## Installation
@@ -28,7 +35,7 @@ Lite OMR extracts three main types of features from sheet music photographs:
 - Python 3.7+
 - OpenCV
 - NumPy
-- pytesseract (stub for future OCR features)
+- pytesseract (required for tempo and dynamics OCR detection)
 
 ### Setup
 
@@ -80,8 +87,8 @@ The tool outputs a JSON file with the following structure:
     "black_pixel_ratio": 0.1234,
     "complexity_score": 45.67
   },
-  "dynamics": ["f", "p", "mf"],
-  "tempo": null,
+  "dynamics": ["p", "f", "mf"],
+  "tempo": "Allegro affettuoso (Lively with tender expression)",
   "metadata": {
     "version": "0.1.0",
     "detection_threshold": 0.7
@@ -95,11 +102,12 @@ The tool outputs a JSON file with the following structure:
 lite_omr/
 ├── __init__.py              # Package initialization
 ├── preprocess.py            # Image preprocessing (grayscale, threshold, deskew)
-├── staff_detection.py       # Staff line detection (Hough transform)
+├── staff_detection.py       # Staff line detection (Hough transform, improved filtering)
 ├── texture.py               # Density/texture classification
-├── dynamics.py              # Dynamics symbol detection (template matching)
+├── tempo.py                 # Tempo marking detection (OCR-based)
+├── dynamics.py              # Dynamics symbol detection (template + OCR hybrid)
 ├── utils.py                 # Utility functions and visualization
-└── templates/               # Template images for dynamics symbols
+└── templates/               # Template images for dynamics symbols (optional)
     ├── f.png
     ├── ff.png
     ├── p.png

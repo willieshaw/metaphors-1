@@ -1,11 +1,18 @@
 """
-Dynamics symbol detection module using multi-scale template matching.
+Dynamics symbol detection module using multi-scale template matching and OCR.
 Detects dynamics markings like f, ff, p, pp, mf, mp, etc.
 """
 
 import cv2
 import numpy as np
 import os
+import re
+
+try:
+    import pytesseract
+    PYTESSERACT_AVAILABLE = True
+except ImportError:
+    PYTESSERACT_AVAILABLE = False
 
 
 class DynamicsDetector:
@@ -211,22 +218,188 @@ class DynamicsDetector:
         return intersection_area / union_area if union_area > 0 else 0.0
 
 
-def detect_dynamics_simple(binary_image, templates_dir=None, threshold=0.7):
+def detect_dynamics_ocr(binary_image, staff_info=None):
+    """
+    Detect dynamics markings using OCR.
+    Useful for detecting markings like (p), (f), mf, mp, etc.
+
+    Args:
+        binary_image: Binary preprocessed image
+        staff_info: Optional staff detection info to limit search region
+
+    Returns:
+        List of detected dynamics symbols with positions
+    """
+    if not PYTESSERACT_AVAILABLE:
+        return []
+
+    detections = []
+
+    # Invert for OCR (black text on white background)
+    inverted = cv2.bitwise_not(binary_image)
+
+    # Get staff regions to search below each staff
+    if staff_info and staff_info.get('staff_groups'):
+        search_regions = _get_dynamics_search_regions(binary_image, staff_info)
+    else:
+        # Search entire image
+        search_regions = [(0, 0, binary_image.shape[1], binary_image.shape[0])]
+
+    dynamics_pattern = re.compile(
+        r'\b(pp?p?|ff?f?|mf|mp|sf|sfz?|fp|rf?z?)\b|\([pf]+\)',
+        re.IGNORECASE
+    )
+
+    for region_idx, (x, y, w, h) in enumerate(search_regions):
+        # Extract region
+        region = inverted[y:y+h, x:x+w]
+
+        try:
+            # Run OCR on region
+            ocr_data = pytesseract.image_to_data(
+                region,
+                output_type=pytesseract.Output.DICT,
+                config='--psm 6'
+            )
+
+            # Look for dynamics markings in OCR results
+            for i, text in enumerate(ocr_data['text']):
+                if not text.strip():
+                    continue
+
+                # Check if this looks like a dynamics marking
+                match = dynamics_pattern.search(text.lower())
+                if match:
+                    # Extract the dynamics symbol
+                    symbol = match.group(0)
+                    # Remove parentheses if present
+                    symbol = symbol.replace('(', '').replace(')', '')
+
+                    conf = ocr_data['conf'][i]
+                    if conf > 30:  # Minimum confidence threshold
+                        left = ocr_data['left'][i]
+                        top = ocr_data['top'][i]
+                        width = ocr_data['width'][i]
+                        height = ocr_data['height'][i]
+
+                        detections.append({
+                            'symbol': symbol,
+                            'position': (x + left, y + top),
+                            'confidence': conf / 100.0,
+                            'bbox': (x + left, y + top, width, height),
+                            'method': 'ocr'
+                        })
+
+        except Exception as e:
+            # OCR failed for this region, continue
+            continue
+
+    return detections
+
+
+def _get_dynamics_search_regions(binary_image, staff_info):
+    """
+    Get regions where dynamics markings typically appear (below staves).
+
+    Args:
+        binary_image: Binary image
+        staff_info: Staff detection results
+
+    Returns:
+        List of (x, y, w, h) regions
+    """
+    height, width = binary_image.shape[:2]
+    regions = []
+
+    staff_groups = staff_info.get('staff_groups', [])
+
+    for staff in staff_groups:
+        # Dynamics appear below the staff
+        bottom_line = staff[-1]  # Last (bottom) line of staff
+
+        # Search region: below staff to halfway to next staff (or image bottom)
+        y_start = bottom_line + 5
+        y_end = min(bottom_line + 100, height)  # Search ~100 pixels below
+
+        regions.append((0, y_start, width, y_end - y_start))
+
+    return regions
+
+
+def detect_dynamics_simple(binary_image, templates_dir=None, threshold=0.7, staff_info=None):
     """
     Simple function interface for dynamics detection.
+    Uses both template matching and OCR for robust detection.
 
     Args:
         binary_image: Binary preprocessed image
         templates_dir: Optional templates directory
-        threshold: Matching threshold
+        threshold: Matching threshold for template matching
+        staff_info: Optional staff info for OCR-based detection
 
     Returns:
         List of detected dynamics symbols
     """
-    detector = DynamicsDetector(templates_dir)
-    detections = detector.detect_dynamics(binary_image, threshold)
+    detections = []
+
+    # Try template matching first
+    try:
+        detector = DynamicsDetector(templates_dir)
+        template_detections = detector.detect_dynamics(binary_image, threshold)
+        detections.extend(template_detections)
+    except Exception:
+        pass
+
+    # Also try OCR-based detection (catches markings templates might miss)
+    try:
+        ocr_detections = detect_dynamics_ocr(binary_image, staff_info)
+        # Merge detections, avoiding duplicates
+        detections = _merge_detections(detections, ocr_detections)
+    except Exception:
+        pass
 
     return detections
+
+
+def _merge_detections(detections1, detections2, distance_threshold=30):
+    """
+    Merge two lists of detections, removing duplicates.
+
+    Args:
+        detections1: First list of detections
+        detections2: Second list of detections
+        distance_threshold: Maximum distance to consider as duplicate
+
+    Returns:
+        Merged list of detections
+    """
+    if not detections1:
+        return detections2
+    if not detections2:
+        return detections1
+
+    merged = list(detections1)
+
+    for det2 in detections2:
+        pos2 = det2['position']
+        is_duplicate = False
+
+        for det1 in merged:
+            pos1 = det1['position']
+            distance = np.sqrt((pos1[0] - pos2[0])**2 + (pos1[1] - pos2[1])**2)
+
+            if distance < distance_threshold:
+                # Same detection, keep the one with higher confidence
+                if det2['confidence'] > det1['confidence']:
+                    merged.remove(det1)
+                    merged.append(det2)
+                is_duplicate = True
+                break
+
+        if not is_duplicate:
+            merged.append(det2)
+
+    return merged
 
 
 def create_dynamics_summary(detections):
